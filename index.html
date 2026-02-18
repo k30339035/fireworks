@@ -260,6 +260,7 @@
     <button id="drone2Button" class="droneBtn">드론2</button>
     <button id="drone3Button" class="droneBtn">드론3</button>
     <button id="drone4Button" class="droneBtn">드론4</button>
+    <button id="block1Button" class="droneBtn">Block1 (도미노)</button>
     <button id="soundToggleButton" class="droneBtn">🔊</button>
   </div>
 
@@ -277,6 +278,7 @@
     <button id="fireButton" class="effectBtn">🔫 총</button>
     <button id="grenadeButton" class="effectBtn">💣 수류탄</button>
     <button id="autoButton" class="effectBtn">🤖 Auto</button>
+    <button id="recordQualityButton" class="effectBtn">🎛️ 안정형</button>
     <button id="recordButton" class="effectBtn">🎥 녹화</button>
   </div>
 
@@ -300,6 +302,7 @@
       grenade: document.getElementById("grenadeButton")
     };
     const autoButton = document.getElementById("autoButton");
+    const recordQualityButton = document.getElementById("recordQualityButton");
     const recordButton = document.getElementById("recordButton");
     const soundToggleButton = document.getElementById("soundToggleButton");
     const loadingEl = document.getElementById("loading");
@@ -307,6 +310,7 @@
     const commandList = document.getElementById("commandList");
     const messageInput = document.getElementById("messageInput");
     const unifiedGoButton = document.getElementById("unifiedGoButton");
+    const block1Button = document.getElementById("block1Button");
 
     const engine = new BABYLON.Engine(canvas, true, {
       preserveDrawingBuffer: true,
@@ -316,6 +320,42 @@
 
     const randomRange = (min, max) => min + Math.random() * (max - min);
     const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const RECORDING_PROFILES = {
+      stable: {
+        label: "안정형",
+        fps: 30,
+        renderScale: 1.0,
+        videoBitsPerSecond: 16000000,
+        audioBitsPerSecond: 192000,
+      },
+      high: {
+        label: "고품질형",
+        fps: 60,
+        renderScale: 0.75,
+        videoBitsPerSecond: 36000000,
+        audioBitsPerSecond: 256000,
+      }
+    };
+    let selectedRecordingProfile = "stable";
+
+    const updateRecordingProfileButton = () => {
+      const profile = RECORDING_PROFILES[selectedRecordingProfile] || RECORDING_PROFILES.stable;
+      recordQualityButton.textContent = `🎛️ ${profile.label}`;
+      recordQualityButton.classList.toggle("active", selectedRecordingProfile === "high");
+    };
+
+    const pickRecordingMimeType = () => {
+      const candidates = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
+      if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return "";
+      const supported = candidates.find((m) => MediaRecorder.isTypeSupported(m));
+      return supported || "";
+    };
     const SECONDARY_EFFECTS = ["wave", "spiral", "orbit", "helix", "tornado", "explosion"];
     const isFileProtocol = window.location.protocol === "file:";
 
@@ -489,6 +529,8 @@
         cameraTargetNode: null,
         glbSources: new Map(),
         drone4Sources: null,
+        dominoBlocks: [],
+        dominoMode: false,
         scratchVec: new BABYLON.Vector3(0, 0, 0), // Pre-allocated scratch vector
         pendingTimers: new Set()
       };
@@ -645,7 +687,8 @@
       };
 
       const sparkBurst = (center, colorA, colorB, type) => {
-        const burst = new BABYLON.ParticleSystem("burst", 3500, scene);
+        const loadScale = getRecordingLoadScale();
+        const burst = new BABYLON.ParticleSystem("burst", Math.max(1000, Math.floor(3500 * loadScale)), scene);
         burst.particleTexture = flareTexture;
         burst.emitter = center;
         burst.color1 = colorA;
@@ -663,7 +706,7 @@
           burst.gravity = new BABYLON.Vector3(0, -9.8, 0);
           burst.minEmitPower = 10;
           burst.maxEmitPower = 18;
-          burst.manualEmitCount = 1000;
+          burst.manualEmitCount = Math.max(280, Math.floor(1000 * loadScale));
         } else if (type === "fan") {
           burst.minLifeTime = 1.0;
           burst.maxLifeTime = 2.1;
@@ -672,7 +715,7 @@
           burst.gravity = new BABYLON.Vector3(0, -7.4, 0);
           burst.minEmitPower = 12;
           burst.maxEmitPower = 24;
-          burst.manualEmitCount = 800;
+          burst.manualEmitCount = Math.max(240, Math.floor(800 * loadScale));
         } else {
           burst.minLifeTime = 1.1;
           burst.maxLifeTime = 2.2;
@@ -681,7 +724,7 @@
           burst.gravity = new BABYLON.Vector3(0, -8.0, 0);
           burst.minEmitPower = 14;
           burst.maxEmitPower = 27;
-          burst.manualEmitCount = 950;
+          burst.manualEmitCount = Math.max(260, Math.floor(950 * loadScale));
         }
 
         burst.createSphereEmitter(0.25);
@@ -720,6 +763,7 @@
         forcedType = null,
         heightBoost = 0
       ) => {
+        const loadScale = getRecordingLoadScale();
         const rocket = BABYLON.MeshBuilder.CreateSphere("rocket", { diameter: 0.42 }, scene);
         rocket.position = new BABYLON.Vector3(x, -2.7, z);
         const rocketMat = new BABYLON.StandardMaterial("rocketMat", scene);
@@ -727,7 +771,7 @@
         rocketMat.disableLighting = true;
         rocket.material = rocketMat;
 
-        const trail = new BABYLON.ParticleSystem("trail", 420, scene);
+        const trail = new BABYLON.ParticleSystem("trail", Math.max(180, Math.floor(420 * loadScale)), scene);
         trail.particleTexture = flareTexture;
         trail.emitter = rocket;
         trail.color1 = new BABYLON.Color4(1.0, 0.88, 0.5, 1.0);
@@ -737,14 +781,14 @@
         trail.maxSize = 0.48;
         trail.minLifeTime = 0.1;
         trail.maxLifeTime = 0.35;
-        trail.emitRate = 520;
+        trail.emitRate = Math.max(180, Math.floor(520 * loadScale));
         trail.blendMode = BABYLON.ParticleSystem.BLENDMODE_ADD;
         trail.direction1 = new BABYLON.Vector3(-0.35, -2.0, -0.35);
         trail.direction2 = new BABYLON.Vector3(0.35, -2.5, 0.35);
         trail.gravity = new BABYLON.Vector3(0, -3.8, 0);
         trail.start();
 
-        const smoke = new BABYLON.ParticleSystem("smoke", 220, scene);
+        const smoke = new BABYLON.ParticleSystem("smoke", Math.max(90, Math.floor(220 * loadScale)), scene);
         smoke.particleTexture = smokeTexture;
         smoke.emitter = rocket;
         smoke.color1 = new BABYLON.Color4(0.55, 0.55, 0.6, 0.18);
@@ -754,7 +798,7 @@
         smoke.maxSize = 1.35;
         smoke.minLifeTime = 0.35;
         smoke.maxLifeTime = 1.0;
-        smoke.emitRate = 120;
+        smoke.emitRate = Math.max(45, Math.floor(120 * loadScale));
         smoke.blendMode = BABYLON.ParticleSystem.BLENDMODE_STANDARD;
         smoke.direction1 = new BABYLON.Vector3(-0.5, -1.0, -0.5);
         smoke.direction2 = new BABYLON.Vector3(0.5, -1.5, 0.5);
@@ -795,7 +839,7 @@
 
       const loadVectorFont = () => {
         // Use the locally downloaded font for maximum stability
-        const fontUrl = "./NotoSansKR-Bold.ttf";
+        const fontUrl = "./fonts/NotoSansKR-Bold.ttf";
         opentype.load(fontUrl, (err, font) => {
           if (err) {
             console.error("Local vector font could not be loaded: " + err);
@@ -1549,9 +1593,153 @@
       };
 
       const updateDroneCounter = () => {
+        if (state.dominoMode) {
+          const aliveBlocks = state.dominoBlocks.filter(
+            (b) => b && !b.isDisposed() && !(b.metadata && b.metadata.hit)
+          ).length;
+          droneCounterEl.textContent = `도미노: ${aliveBlocks}`;
+          return;
+        }
         const alive = state.drones.filter((d) => d.alive).length;
         const desired = state.desiredDroneCount || 0;
         droneCounterEl.textContent = `드론: ${alive} / 목표: ${desired}`;
+      };
+
+      const clearDominoBlocks = () => {
+        for (const block of state.dominoBlocks) {
+          if (!block || block.isDisposed()) continue;
+          block.dispose(false, false);
+        }
+        state.dominoBlocks.length = 0;
+      };
+
+      const createFallAnimation = (mesh, delayMs) => {
+        const frameRate = 60;
+        const totalFrames = frameRate * 0.6;
+        const animX = new BABYLON.Animation(
+          "dominoFallX",
+          "rotation.x",
+          frameRate,
+          BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+          BABYLON.Animation.ANIMATIONLOOPMODE_CONSTANT
+        );
+        const keysX = [
+          { frame: 0, value: 0 },
+          { frame: totalFrames * 0.15, value: 0.08 },
+          { frame: totalFrames, value: -Math.PI * 0.46 },
+        ];
+        animX.setKeys(keysX);
+
+        const animZ = new BABYLON.Animation(
+          "dominoFallZ",
+          "rotation.z",
+          frameRate,
+          BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+          BABYLON.Animation.ANIMATIONLOOPMODE_CONSTANT
+        );
+        const wobble = 0.03 + Math.random() * 0.05;
+        const keysZ = [
+          { frame: 0, value: 0 },
+          { frame: totalFrames * 0.3, value: wobble },
+          { frame: totalFrames, value: wobble * 0.25 },
+        ];
+        animZ.setKeys(keysZ);
+
+        mesh.animations = [animX, animZ];
+        mesh.setPivotPoint(new BABYLON.Vector3(0, -1.0, 0.35));
+        scheduleManagedTimeout(() => {
+          if (!mesh || mesh.isDisposed()) return;
+          scene.beginAnimation(mesh, 0, totalFrames, false);
+        }, delayMs);
+      };
+
+      const buildDominoFromText = () => {
+        const line1 = (labelInput.value || "").trim();
+        const line2 = (messageInput.value || "").trim();
+        const text1 = line1 || "안녕";
+        const text2 = line2 || "";
+
+        // 도미노 모드 진입 시 드론 관련 상태/개체 정리
+        state.dominoMode = true;
+        state.isTextMode = false;
+        state.textTargets = null;
+        state.secondaryActive = false;
+        clearDroneSwarmImmediate();
+        spawnQueue.items.length = 0;
+        despawnQueue.items.length = 0;
+        clearDominoBlocks();
+
+        const tempCanvas = document.createElement("canvas");
+        const ctx = tempCanvas.getContext("2d");
+        const width = 1000;
+        const height = 380;
+        tempCanvas.width = width;
+        tempCanvas.height = height;
+
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = "white";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "700 140px 'Noto Sans KR', Arial, sans-serif";
+        ctx.fillText(text1, width / 2, text2 ? 125 : 190);
+        if (text2) {
+          ctx.font = "700 120px 'Noto Sans KR', Arial, sans-serif";
+          ctx.fillText(text2, width / 2, 265);
+        }
+
+        const img = ctx.getImageData(0, 0, width, height);
+        const points = [];
+        const step = 5;
+        const scale = 0.1;
+        for (let y = 0; y < height; y += step) {
+          for (let x = 0; x < width; x += step) {
+            const idx = (y * width + x) * 4;
+            const r = img.data[idx];
+            if (r > 40) {
+              points.push({
+                x: (x - width / 2) * scale,
+                z: -(y - height / 2) * scale
+              });
+            }
+          }
+        }
+
+        const maxBlocks = Math.min(points.length, 2400);
+        for (let i = 0; i < maxBlocks; i += 1) {
+          const p = points[i];
+          const block = BABYLON.MeshBuilder.CreateBox(`domino_${i}`, {
+            width: 0.35,
+            height: 2.0,
+            depth: 0.7
+          }, scene);
+          const mat = new BABYLON.StandardMaterial(`domino_mat_${i}`, scene);
+          if (i === 0) {
+            mat.diffuseColor = new BABYLON.Color3(0.95, 0.4, 0.45);
+          } else {
+            mat.diffuseColor = new BABYLON.Color3(0.45, 0.75, 0.95);
+          }
+          mat.specularColor = new BABYLON.Color3(0.08, 0.08, 0.08);
+          block.material = mat;
+          block.position = new BABYLON.Vector3(p.x, -2.0, p.z);
+          block.metadata = { hit: false };
+          state.dominoBlocks.push(block);
+        }
+
+        block1Button.classList.add("active");
+        Object.keys(droneButtons).forEach((key) => droneButtons[key].classList.remove("active"));
+        state.camera.alpha = -Math.PI / 2;
+        state.camera.beta = 1.05;
+        state.camera.radius = 110;
+        state.camera.setTarget(new BABYLON.Vector3(0, 0, 0));
+        updateDroneCounter();
+
+        const sorted = [...state.dominoBlocks].sort((a, b) => a.position.z - b.position.z);
+        const startDelay = 220;
+        const delayStep = 36;
+        for (let i = 0; i < sorted.length; i += 1) {
+          createFallAnimation(sorted[i], startDelay + i * delayStep);
+        }
       };
 
       const applyTextTargetToDrone = (drone, index) => {
@@ -1726,7 +1914,9 @@
       state.droneShowManager = new DroneShowManager(scene);
 
       const launchMultipleFireworks = (count = 5) => {
-        for (let i = 0; i < count; i++) {
+        const loadScale = getRecordingLoadScale();
+        const safeCount = Math.max(1, Math.floor(count * (recording ? loadScale : 1)));
+        for (let i = 0; i < safeCount; i++) {
           scheduleManagedTimeout(() => {
             const x = (Math.random() - 0.5) * 80;
             const z = (Math.random() - 0.5) * 80;
@@ -1736,11 +1926,13 @@
       };
 
       const launchLaserShow = (waves = 3) => {
+        const loadScale = getRecordingLoadScale();
         const alive = aliveDrones();
         if (alive.length === 0) return;
-        for (let w = 0; w < waves; w++) {
+        const safeWaves = Math.max(1, Math.floor(waves * (recording ? loadScale : 1)));
+        for (let w = 0; w < safeWaves; w++) {
           scheduleManagedTimeout(() => {
-            const count = Math.min(8, alive.length);
+            const count = Math.min(Math.max(3, Math.floor(8 * (recording ? loadScale : 1))), alive.length);
             for (let i = 0; i < count; i++) {
               const target = pickRandom(alive);
               const start = camera.position.clone().add(new BABYLON.Vector3((Math.random() - 0.5) * 2, -1, 0));
@@ -1805,6 +1997,42 @@
         return best;
       };
 
+      const findNearestDomino = (point) => {
+        let best = null;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const block of state.dominoBlocks) {
+          if (!block || block.isDisposed() || (block.metadata && block.metadata.hit)) continue;
+          const d = BABYLON.Vector3.DistanceSquared(block.position, point);
+          if (d < bestDist) {
+            bestDist = d;
+            best = block;
+          }
+        }
+        return best;
+      };
+
+      const distancePointToSegmentSquared = (point, a, b) => {
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abz = b.z - a.z;
+        const apx = point.x - a.x;
+        const apy = point.y - a.y;
+        const apz = point.z - a.z;
+        const abLenSq = abx * abx + aby * aby + abz * abz;
+        if (abLenSq < 1e-6) {
+          return apx * apx + apy * apy + apz * apz;
+        }
+        let t = (apx * abx + apy * aby + apz * abz) / abLenSq;
+        t = Math.max(0, Math.min(1, t));
+        const cx = a.x + abx * t;
+        const cy = a.y + aby * t;
+        const cz = a.z + abz * t;
+        const dx = point.x - cx;
+        const dy = point.y - cy;
+        const dz = point.z - cz;
+        return dx * dx + dy * dy + dz * dz;
+      };
+
       const markDroneHit = (drone) => {
         if (!drone || !drone.alive) return;
         drone.alive = false;
@@ -1813,10 +2041,31 @@
         updateDroneCounter();
       };
 
+      const markDominoHit = (block) => {
+        if (!block || block.isDisposed()) return;
+        if (block.metadata && block.metadata.hit) return;
+        if (!block.metadata) block.metadata = {};
+        block.metadata.hit = true;
+        createFallAnimation(block, 0);
+        scheduleManagedTimeout(() => {
+          if (block && !block.isDisposed()) block.dispose(false, false);
+          updateDroneCounter();
+        }, 650);
+      };
+
       const explodeGrenade = (position, radius = 9) => {
         playFx("explosion");
         explode(position.clone(), "crossette", null);
         const radiusSq = radius * radius;
+        if (state.dominoMode) {
+          for (const block of state.dominoBlocks) {
+            if (!block || block.isDisposed() || (block.metadata && block.metadata.hit)) continue;
+            if (BABYLON.Vector3.DistanceSquared(block.position, position) <= radiusSq) {
+              markDominoHit(block);
+            }
+          }
+          return;
+        }
         for (const drone of state.drones) {
           if (!drone.alive) continue;
           if (BABYLON.Vector3.DistanceSquared(drone.root.position, position) <= radiusSq) {
@@ -1934,7 +2183,8 @@
       };
 
       const fireLaser = (targetPoint) => {
-        const targets = findNearestAliveDrones(targetPoint, 30);
+        const loadScale = getRecordingLoadScale();
+        const targets = findNearestAliveDrones(targetPoint, Math.max(8, Math.floor(30 * (recording ? loadScale : 1))));
         if (targets.length === 0) return;
 
         const start = camera.position.clone().add(new BABYLON.Vector3(0, -1.2, 0));
@@ -1962,7 +2212,9 @@
       };
 
       const fireBullet = (targetPoint) => {
-        const target = findNearestDrone(targetPoint) || findNearestDrone(new BABYLON.Vector3(0, 4, 0));
+        const target = state.dominoMode
+          ? (findNearestDomino(targetPoint) || findNearestDomino(new BABYLON.Vector3(0, -2, 0)))
+          : (findNearestDrone(targetPoint) || findNearestDrone(new BABYLON.Vector3(0, 4, 0)));
         if (!target) return;
 
         const bullet = createBulletMesh();
@@ -1973,10 +2225,12 @@
         const start = camera.position.clone().add(new BABYLON.Vector3(0, -1.0, 0));
         bullet.position.copyFrom(start);
 
-        const dir = target.root.position.subtract(start).normalize();
+        const targetPos = state.dominoMode ? target.position : target.root.position;
+        const dir = targetPos.subtract(start).normalize();
         state.bullets.push({
           mesh: bullet,
           target,
+          targetType: state.dominoMode ? "domino" : "drone",
           velocity: dir.scale(95),
           age: 0,
           maxAge: 1.8
@@ -1989,9 +2243,21 @@
 
       const throwGrenade = (targetPoint) => {
         const grenade = createGrenadeMesh();
+        let landingPoint = targetPoint.clone();
+        const nearest = state.dominoMode ? findNearestDomino(targetPoint) : findNearestDrone(targetPoint);
+        if (nearest) {
+          const nearestPos = state.dominoMode ? nearest.position : nearest.root.position;
+          const dx = nearestPos.x - targetPoint.x;
+          const dz = nearestPos.z - targetPoint.z;
+          const horizontalDist = Math.sqrt(dx * dx + dz * dz);
+          if (horizontalDist <= 20) {
+            landingPoint = nearestPos.clone();
+          }
+        }
 
         const start = camera.position.clone().add(new BABYLON.Vector3(0, -1.1, 0));
-        const control = start.add(targetPoint).scale(0.5).add(new BABYLON.Vector3(0, 10 + Math.random() * 4, 0));
+        const control = start.add(landingPoint).scale(0.5).add(new BABYLON.Vector3(0, 10 + Math.random() * 4, 0));
+        const blastRadius = state.dominoMode ? 11 : (state.textTargets ? 14 : 9);
 
         state.grenades.push({
           mesh: grenade,
@@ -1999,7 +2265,8 @@
           duration: 0.55 + Math.random() * 0.2,
           p0: start,
           p1: control,
-          p2: new BABYLON.Vector3(targetPoint.x, Math.max(-2.4, targetPoint.y), targetPoint.z)
+          p2: landingPoint.clone(),
+          radius: blastRadius
         });
 
         grenade.position.copyFrom(start);
@@ -2034,6 +2301,11 @@
 
       const setActiveDrone = (droneKey) => {
         clearManagedTimeouts();
+        if (state.dominoMode) {
+          state.dominoMode = false;
+          clearDominoBlocks();
+          block1Button.classList.remove("active");
+        }
         state.selectedDroneKey = droneKey;
         Object.keys(droneButtons).forEach((key) => {
           droneButtons[key].classList.toggle("active", key === droneKey);
@@ -2064,18 +2336,35 @@
       let mediaRecorder = null;
       let recordedChunks = [];
       let recording = false;
+      let recordingScaleBefore = 1.0;
+      const getRecordingLoadScale = () => {
+        if (!recording) return 1.0;
+        return selectedRecordingProfile === "high" ? 0.72 : 0.58;
+      };
 
       const toggleRecording = async () => {
         if (!recording) {
           try {
             ensureAudioContext();
-            const canvasStream = canvas.captureStream(30);
+            const profile = RECORDING_PROFILES[selectedRecordingProfile] || RECORDING_PROFILES.stable;
+            recordingScaleBefore = typeof engine.getHardwareScalingLevel === "function"
+              ? engine.getHardwareScalingLevel()
+              : 1.0;
+            engine.setHardwareScalingLevel(profile.renderScale);
+
+            const canvasStream = canvas.captureStream(profile.fps);
             const tracks = [...canvasStream.getVideoTracks()];
             if (audioState.recordDest && audioState.recordDest.stream.getAudioTracks().length) {
               tracks.push(...audioState.recordDest.stream.getAudioTracks());
             }
             const stream = new MediaStream(tracks);
-            mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9" });
+            const mimeType = pickRecordingMimeType();
+            const recorderOptions = {
+              videoBitsPerSecond: profile.videoBitsPerSecond,
+              audioBitsPerSecond: profile.audioBitsPerSecond
+            };
+            if (mimeType) recorderOptions.mimeType = mimeType;
+            mediaRecorder = new MediaRecorder(stream, recorderOptions);
             recordedChunks = [];
             mediaRecorder.ondataavailable = (evt) => {
               if (evt.data && evt.data.size > 0) {
@@ -2083,11 +2372,12 @@
               }
             };
             mediaRecorder.onstop = () => {
-              const blob = new Blob(recordedChunks, { type: "video/webm" });
+              engine.setHardwareScalingLevel(recordingScaleBefore);
+              const blob = new Blob(recordedChunks, { type: mimeType || "video/webm" });
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");
               a.href = url;
-              a.download = `fireworks_recording_${Date.now()}.webm`;
+              a.download = `fireworks_recording_${selectedRecordingProfile}_${Date.now()}.webm`;
               a.click();
               URL.revokeObjectURL(url);
             };
@@ -2096,6 +2386,7 @@
             recordButton.classList.add("recording");
             recordButton.textContent = "⏹️ 정지";
           } catch (err) {
+            engine.setHardwareScalingLevel(recordingScaleBefore);
             console.error("녹화 시작 실패", err);
           }
         } else {
@@ -2118,11 +2409,23 @@
       });
 
       autoButton.addEventListener("click", toggleAutoMode);
+      recordQualityButton.addEventListener("click", () => {
+        if (recording) return;
+        selectedRecordingProfile = selectedRecordingProfile === "stable" ? "high" : "stable";
+        updateRecordingProfileButton();
+      });
       recordButton.addEventListener("click", toggleRecording);
+      updateRecordingProfileButton();
 
       soundToggleButton.addEventListener("click", () => {
         ensureAudio();
         setMuted(!audioState.muted);
+      });
+
+      // Block1 (도미노) - 현재 화면에서 즉시 생성/실행
+      block1Button.addEventListener("click", () => {
+        clearManagedTimeouts();
+        buildDominoFromText();
       });
 
       const renderCommandList = (query) => {
@@ -2206,9 +2509,9 @@
 
         ensureAudio();
 
-        const pick = scene.pick(scene.pointerX, scene.pointerY, (mesh) => mesh === ground);
+        const pick = scene.pick(scene.pointerX, scene.pointerY, (mesh) => mesh && mesh.isEnabled());
         if (pick && pick.hit) {
-          fireSelectedEffect(pick.pickedPoint);
+          fireSelectedEffect(pick.pickedPoint.clone());
         } else {
           fireSelectedEffect(new BABYLON.Vector3((Math.random() - 0.5) * 90, -2, (Math.random() - 0.5) * 90));
         }
@@ -2393,11 +2696,27 @@
         for (let i = state.bullets.length - 1; i >= 0; i -= 1) {
           const bullet = state.bullets[i];
           bullet.age += dt;
+          const prevPos = bullet.mesh.position.clone();
           bullet.mesh.position.x += bullet.velocity.x * dt;
           bullet.mesh.position.y += bullet.velocity.y * dt;
           bullet.mesh.position.z += bullet.velocity.z * dt;
-          if (bullet.target && bullet.target.alive) {
-            if (BABYLON.Vector3.DistanceSquared(bullet.mesh.position, bullet.target.root.position) < 1.1) {
+          if (bullet.targetType === "domino") {
+            if (bullet.target && !bullet.target.isDisposed() && !(bullet.target.metadata && bullet.target.metadata.hit)) {
+              const targetPos = bullet.target.position;
+              const directDistSq = BABYLON.Vector3.DistanceSquared(bullet.mesh.position, targetPos);
+              const sweptDistSq = distancePointToSegmentSquared(targetPos, prevPos, bullet.mesh.position);
+              if (directDistSq < 1.8 || sweptDistSq < 1.8) {
+                markDominoHit(bullet.target);
+                bullet.mesh.dispose();
+                state.bullets.splice(i, 1);
+                continue;
+              }
+            }
+          } else if (bullet.target && bullet.target.alive) {
+            const targetPos = bullet.target.root.position;
+            const directDistSq = BABYLON.Vector3.DistanceSquared(bullet.mesh.position, targetPos);
+            const sweptDistSq = distancePointToSegmentSquared(targetPos, prevPos, bullet.mesh.position);
+            if (directDistSq < 2.6 || sweptDistSq < 2.6) {
               markDroneHit(bullet.target);
               bullet.mesh.dispose();
               state.bullets.splice(i, 1);
@@ -2421,7 +2740,7 @@
           g.mesh.rotation.x += dt * 8;
           g.mesh.rotation.z += dt * 6;
           if (t >= 1) {
-            explodeGrenade(g.mesh.position.clone(), 9);
+            explodeGrenade(g.mesh.position.clone(), g.radius || 9);
             g.mesh.dispose();
             state.grenades.splice(i, 1);
           }
@@ -2473,7 +2792,7 @@
         }
 
         // 6. Drone Show Manager Logic
-        if (!hasTextFormation && !state.droneShowManager.activeEffect && now % 30 < 0.1) {
+        if (!recording && !hasTextFormation && !state.droneShowManager.activeEffect && now % 30 < 0.1) {
           state.droneShowManager.start(pickRandom(["tornado", "orbit", "zigzag"]));
         }
 
@@ -2487,6 +2806,7 @@
           if (state.selectedEffect === "laser") effectInterval = 0.15;
           if (state.selectedEffect === "fire") effectInterval = 0.8;
           if (state.selectedEffect === "grenade") effectInterval = 1.6;
+          if (recording) effectInterval *= 1.35;
 
           if (state.autoTimer >= effectInterval) {
             state.autoTimer = 0;
