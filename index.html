@@ -146,6 +146,55 @@
       box-shadow: 0 0 0 2px rgba(101, 180, 255, 0.2);
     }
 
+    #suggestionBox {
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(8, 18, 32, 0.55);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    #suggestionLabel {
+      font-size: 12px;
+      font-weight: 700;
+      color: rgba(232, 242, 255, 0.85);
+      letter-spacing: 0.2px;
+    }
+
+    #suggestionText {
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--text);
+      min-height: 36px;
+    }
+
+    #suggestionActions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .suggestionBtn {
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      background: rgba(90, 140, 255, 0.35);
+      color: #fff;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .suggestionBtn.ghost {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    #suggestionAttribution {
+      font-size: 11px;
+      color: rgba(232, 242, 255, 0.6);
+    }
+
     #unifiedGoButton {
       border: 1px solid rgba(255, 255, 255, 0.32);
       background: linear-gradient(135deg, rgba(58, 132, 255, 0.95), rgba(93, 168, 255, 0.95));
@@ -202,6 +251,57 @@
       display: none;
     }
 
+    .modal {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 40;
+    }
+
+    .modal.hidden {
+      display: none;
+    }
+
+    .modal-card {
+      min-width: min(320px, 86vw);
+      background: rgba(10, 18, 30, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 12px;
+      padding: 16px;
+      color: var(--text);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      text-align: center;
+    }
+
+    .modal-title {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.2px;
+    }
+
+    .modal-body {
+      font-size: 13px;
+      line-height: 1.4;
+      color: rgba(232, 242, 255, 0.9);
+    }
+
+    .modal-button {
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: linear-gradient(135deg, rgba(58, 132, 255, 0.95), rgba(93, 168, 255, 0.95));
+      color: #fff;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
     #bottomControls {
       position: fixed;
       bottom: 18px;
@@ -254,6 +354,14 @@
   <div id="hint" class="hint">클릭/탭: 사운드 활성화 + 선택 효과 실행</div>
   <div id="loading">드론 로딩 중...</div>
 
+  <div id="profanityWarning" class="modal hidden" role="alert" aria-live="assertive">
+    <div class="modal-card">
+      <div class="modal-title">주의</div>
+      <div class="modal-body">부적절한 표현이 감지되어 자동으로 필터링되었습니다.</div>
+      <button id="profanityClose" class="modal-button">확인</button>
+    </div>
+  </div>
+
   <div id="droneCounter">드론: 0</div>
   <div id="droneSelector">
     <button id="drone1Button" class="droneBtn active">드론1</button>
@@ -269,6 +377,17 @@
     <input id="labelInput" class="textInput" type="text" maxlength="20" placeholder="이름 (Name)" />
     <div id="commandList"></div>
     <input id="messageInput" class="textInput" type="text" maxlength="36" placeholder="메시지 (Message)" />
+    <div id="suggestionBox">
+      <div id="suggestionLabel">문구 자동 추천</div>
+      <div id="suggestionText">추천 문구를 불러오는 중...</div>
+      <div id="suggestionActions">
+        <button id="suggestionApply" class="suggestionBtn">적용</button>
+        <button id="suggestionRefresh" class="suggestionBtn ghost">다시 추천</button>
+      </div>
+      <div id="suggestionAttribution">
+        Quotes from Enhanced Quote Generator API
+      </div>
+    </div>
     <button id="unifiedGoButton" disabled>Go!</button>
   </div>
 
@@ -306,11 +425,16 @@
     const recordButton = document.getElementById("recordButton");
     const soundToggleButton = document.getElementById("soundToggleButton");
     const loadingEl = document.getElementById("loading");
+    const profanityWarning = document.getElementById("profanityWarning");
+    const profanityClose = document.getElementById("profanityClose");
     const labelInput = document.getElementById("labelInput");
     const commandList = document.getElementById("commandList");
     const messageInput = document.getElementById("messageInput");
     const unifiedGoButton = document.getElementById("unifiedGoButton");
     const block1Button = document.getElementById("block1Button");
+    const suggestionText = document.getElementById("suggestionText");
+    const suggestionApply = document.getElementById("suggestionApply");
+    const suggestionRefresh = document.getElementById("suggestionRefresh");
 
     const engine = new BABYLON.Engine(canvas, true, {
       preserveDrawingBuffer: true,
@@ -358,6 +482,110 @@
     };
     const SECONDARY_EFFECTS = ["wave", "spiral", "orbit", "helix", "tornado", "explosion"];
     const isFileProtocol = window.location.protocol === "file:";
+
+    const PROFANITY_PATTERNS = [
+      /씨발/gi,
+      /시발/gi,
+      /ㅅㅂ/gi,
+      /ㅆㅂ/gi,
+      /좆/gi,
+      /병신/gi,
+      /ㅂㅅ/gi,
+      /꺼져/gi
+    ];
+
+    let lastProfanityWarningAt = 0;
+
+    const sanitizeProfanity = (value) => {
+      if (!value) return { cleaned: value, hit: false };
+      let hit = false;
+      let cleaned = value;
+      PROFANITY_PATTERNS.forEach((pattern) => {
+        if (pattern.test(cleaned)) {
+          hit = true;
+          cleaned = cleaned.replace(pattern, (match) => "*".repeat(match.length));
+        }
+      });
+      return { cleaned, hit };
+    };
+
+    const showProfanityWarning = () => {
+      const now = Date.now();
+      if (!profanityWarning || now - lastProfanityWarningAt < 800) return;
+      lastProfanityWarningAt = now;
+      profanityWarning.classList.remove("hidden");
+    };
+
+    const hideProfanityWarning = () => {
+      if (!profanityWarning) return;
+      profanityWarning.classList.add("hidden");
+    };
+
+    const handleProfanity = (inputEl) => {
+      if (!inputEl) return false;
+      const { cleaned, hit } = sanitizeProfanity(inputEl.value);
+      if (hit) {
+        inputEl.value = cleaned;
+        showProfanityWarning();
+      }
+      return hit;
+    };
+
+    const LOVE_SUGGESTIONS = [
+      "너는 내 하루의 이유야",
+      "오늘도 너를 생각해",
+      "네가 있어 참 고마워",
+      "너와 함께라서 행복해",
+      "늘 네 편이야",
+      "너는 나의 가장 큰 선물",
+      "사랑해, 오늘도",
+      "네 웃음이 힘이 돼",
+      "너와의 시간이 소중해",
+      "네 곁에 있을게",
+      "너는 내 마음의 집",
+      "사랑은 너로부터 시작돼",
+      "너는 나의 봄이야",
+      "늘 너를 응원해",
+      "네가 있어 따뜻해"
+    ];
+
+    let lastSuggestion = "";
+    const setSuggestion = (text) => {
+      lastSuggestion = (text || "").trim();
+      if (suggestionText) {
+        suggestionText.textContent = lastSuggestion || "추천 문구를 불러올 수 없습니다.";
+      }
+    };
+
+    const fetchSuggestion = () => {
+      if (!suggestionText) return;
+      setSuggestion("추천 문구를 불러오는 중...");
+      const fallback = () => {
+        setSuggestion(pickRandom(LOVE_SUGGESTIONS));
+      };
+
+      fetch("https://quotes-generator.fitliferegime.workers.dev/quotes/random?category=love")
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("fetch failed"))))
+        .then((data) => {
+          const quote =
+            (data && data.quote) ||
+            (data && data.text) ||
+            (data && data.q) ||
+            (data && data.quoteText) ||
+            (data && data.data && data.data.quote) ||
+            (Array.isArray(data && data.quotes) && data.quotes[0] && (data.quotes[0].quote || data.quotes[0].text)) ||
+            "";
+          const cleaned = (quote || "").trim();
+          if (!cleaned || cleaned.length > 36) {
+            fallback();
+            return;
+          }
+          setSuggestion(cleaned);
+        })
+        .catch(() => {
+          fallback();
+        });
+    };
 
     const audioState = {
       unlocked: false,
@@ -2454,14 +2682,18 @@
       };
 
       labelInput.addEventListener("input", () => {
+        handleProfanity(labelInput);
         refreshGoButton();
         applyTextFormation(false);
       });
       messageInput.addEventListener("input", () => {
+        handleProfanity(messageInput);
         refreshGoButton();
         applyTextFormation(false);
       });
       unifiedGoButton.addEventListener("click", () => {
+        handleProfanity(labelInput);
+        handleProfanity(messageInput);
         // CRITICAL RACE CONDITION FIX: Update targets BEFORE spawning drones
         // This ensures the spawners know we are in "Text Mode" and pick the white material.
         applyTextFormation(true);
@@ -2488,14 +2720,33 @@
       });
       labelInput.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !unifiedGoButton.disabled) {
+          handleProfanity(labelInput);
+          handleProfanity(messageInput);
           applyTextFormation(true);
         }
       });
       messageInput.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !unifiedGoButton.disabled) {
+          handleProfanity(labelInput);
+          handleProfanity(messageInput);
           applyTextFormation(true);
         }
       });
+      profanityClose.addEventListener("click", hideProfanityWarning);
+      profanityWarning.addEventListener("click", (event) => {
+        if (event.target === profanityWarning) hideProfanityWarning();
+      });
+
+      suggestionRefresh.addEventListener("click", fetchSuggestion);
+      suggestionApply.addEventListener("click", () => {
+        if (!lastSuggestion) return;
+        messageInput.value = lastSuggestion;
+        handleProfanity(messageInput);
+        refreshGoButton();
+        applyTextFormation(false);
+      });
+
+      fetchSuggestion();
       document.addEventListener("click", (event) => {
         if (!commandList.contains(event.target) && event.target !== labelInput) {
           commandList.style.display = "none";
